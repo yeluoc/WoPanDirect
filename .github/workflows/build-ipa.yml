@@ -1,0 +1,82 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Archive and export IPA
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    env:
+      BUILD_DIR: build
+      ARCHIVE_PATH: build/WoPanDirect.xcarchive
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+          xcodebuild -version
+
+      - name: Generate project
+        run: |
+          set -euo pipefail
+          xcodegen generate --spec project.yml
+          xcodebuild -list -project WoPanDirect.xcodeproj
+
+      - name: Archive
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project WoPanDirect.xcodeproj \
+            -scheme WoPanDirect \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE_PATH" \
+            -derivedDataPath "$BUILD_DIR/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find "$ARCHIVE_PATH/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1)
+          [ -n "$APP_PATH" ] || { echo "未找到 .app" >&2; exit 1; }
+          rm -rf "$BUILD_DIR/ipa" && mkdir -p "$BUILD_DIR/ipa/Payload" "$BUILD_DIR/export"
+          cp -R "$APP_PATH" "$BUILD_DIR/ipa/Payload/"
+          (cd "$BUILD_DIR/ipa" && /usr/bin/zip -qry "../export/WoPanDirect-unsigned.ipa" Payload)
+          ls -lh "$BUILD_DIR/export"
+
+      - name: Verify IPA
+        run: |
+          set -euo pipefail
+          IPA=$(find "$BUILD_DIR/export" -name "*.ipa" | head -n 1)
+          [ -n "$IPA" ] || { echo "没有 ipa" >&2; exit 1; }
+          unzip -l "$IPA" | sed -n '1,12p'
+          unzip -l "$IPA" | grep -q "Payload/WoPanDirect.app/" || { echo "缺少 Payload/WoPanDirect.app" >&2; exit 1; }
+          unzip -l "$IPA" | grep -q "PlugIns" && { echo "意外包含 PlugIns（本工程不应有网络扩展）" >&2; exit 1; }
+          echo "sha256: $(shasum -a 256 "$IPA" | cut -d' ' -f1)"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WoPanDirect-ipa
+          path: build/export/*.ipa
+          retention-days: 14
+          if-no-files-found: error
