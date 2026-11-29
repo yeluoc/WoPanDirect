@@ -51,7 +51,7 @@ public enum RawChannel {
         let endpointHost = rewriteIP?.isEmpty == false ? rewriteIP! : host
         let tlsOptions = NWProtocolTLS.Options()
         sec_protocol_options_set_tls_server_name(tlsOptions.securityProtocolOptions, host)
-        sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .tlsv12)
+        sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
 
         let parameters = NWParameters(tls: tlsOptions)
         let connection = NWConnection(host: NWEndpoint.Host(endpointHost),
